@@ -39,6 +39,7 @@
   #busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#0008;font-size:18px;z-index:4}
   #partsBtn{display:none;white-space:nowrap}
   #camBtn{white-space:nowrap}
+  #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:9;transition:opacity .35s}
   #camVideo{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;display:none;background:#000}
   canvas{position:relative;z-index:1}
   #panel{position:fixed;left:0;right:0;bottom:0;max-height:60vh;display:none;flex-direction:column;background:#26282f;border-top:1px solid #444;border-radius:14px 14px 0 0;z-index:5;padding:12px 10px calc(env(safe-area-inset-bottom) + 12px)}
@@ -115,17 +116,18 @@
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 039 · 16 nov</div></div>
+<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 040 · 29 nov</div></div>
 <div id="top">
   <div id="info">Geen bestand geladen</div>
   <button id="infoBtn">ℹ Info</button>
   <button id="partsBtn">☰ Groepen</button>
   <button id="camBtn">📷 Camera</button>
+  <button id="photoBtn">📸 Foto</button>
   <button id="arBtn">🧍 AR</button>
   <button id="driveBtn">🔗 Drive</button>
   <label class="btn">📂 Openen<input id="file" type="file" multiple hidden></label>
 </div>
-<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 039 · 16 nov</small></div>
+<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 040 · 29 nov</small></div>
 <div id="arPanel">
   <div class="phead"><strong>AR</strong><button id="arClose">Sluiten</button></div>
   <a id="arLink" rel="ar" href="#" class="wait"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">Even geduld…</a>
@@ -187,6 +189,7 @@
   <button class="saveBig" id="saveReady" style="display:none;background:#2fa36b;border-color:#2fa36b">📤 Bewaar bestand</button>
   <div id="saveInfo">Daarna kies je zelf waar het bestand komt: Bestanden, Dropbox, Google Drive…</div>
 </div>
+<div id="flash"></div>
 <video id="camVideo" playsinline muted autoplay></video>
 <div id="spinBar">↻ <input id="spinSpeed" type="range" min="0.5" max="24" step="0.5" value="3"><span id="spinVal">3</span></div>
 <div id="fadeBar">◐ <input id="fadeSpeed" type="range" min="0.25" max="4" step="0.25" value="1"><span id="fadeVal">1 s</span></div>
@@ -3030,6 +3033,34 @@ arHeight.onkeydown = e => { if (e.key === 'Enter') heightChanged(); };
 const camBtn = document.getElementById('camBtn');
 const camVideo = document.getElementById('camVideo');
 let camStream = null;
+// ---------- Foto: wat je nu ziet (model + camerabeeld als die aan staat), zonder knoppen ----------
+function takePhoto() {
+  try {
+    renderer.render(scene, camera);                       // vers beeld, zodat het niet leeg is
+    const src = renderer.domElement, W = src.width, H = src.height;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d');
+    if (camStream && camVideo.videoWidth) {
+      // camerabeeld zoals op het scherm (bijgesneden om het scherm te vullen)
+      const vw = camVideo.videoWidth, vh = camVideo.videoHeight, s = Math.max(W / vw, H / vh);
+      x.drawImage(camVideo, (W - vw * s) / 2, (H - vh * s) / 2, vw * s, vh * s);
+    } else {
+      x.fillStyle = '#' + (scene.background && scene.background.isColor ? scene.background.getHexString() : '1e1f24');
+      x.fillRect(0, 0, W, H);
+    }
+    x.drawImage(src, 0, 0);
+    // meteen (in dezelfde tik) delen/bewaren, anders weigert de iPhone het deelvenster
+    const url = cv.toDataURL('image/jpeg', 0.92), bin = atob(url.split(',')[1]), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const d = new Date(), pad = n => String(n).padStart(2, '0');
+    const name = (currentName ? currentName.replace(/\.[^.]+$/, '') : 'foto') + ` ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}.jpg`;
+    const fl = document.getElementById('flash');
+    fl.style.transition = 'none'; fl.style.opacity = '0.8';
+    requestAnimationFrame(() => { fl.style.transition = 'opacity .35s'; fl.style.opacity = '0'; });
+    offerFile(new Blob([u8], { type: 'image/jpeg' }), name);
+  } catch (e) { reportError('foto maken', e); }
+}
+document.getElementById('photoBtn').onclick = takePhoto;
 async function camOn() {
   try {
     camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });

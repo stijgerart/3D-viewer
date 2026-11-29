@@ -116,7 +116,7 @@
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 040 · 29 nov</div></div>
+<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 041 · 29 nov</div></div>
 <div id="top">
   <div id="info">Geen bestand geladen</div>
   <button id="infoBtn">ℹ Info</button>
@@ -127,7 +127,7 @@
   <button id="driveBtn">🔗 Drive</button>
   <label class="btn">📂 Openen<input id="file" type="file" multiple hidden></label>
 </div>
-<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 040 · 29 nov</small></div>
+<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 041 · 29 nov</small></div>
 <div id="arPanel">
   <div class="phead"><strong>AR</strong><button id="arClose">Sluiten</button></div>
   <a id="arLink" rel="ar" href="#" class="wait"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">Even geduld…</a>
@@ -218,6 +218,7 @@
     <button id="centerBtn">⌖ Midden</button>
     <button id="spin">Draai</button>
     <button id="gridBtn" class="on">▦ Grid</button>
+    <button id="levelBtn">📐 Waterpas</button>
     <button data-rot="x">↻ X 90°</button>
     <button data-rot="y">↻ Y 90°</button>
     <button data-rot="z">↻ Z 90°</button>
@@ -3203,9 +3204,46 @@ function syncLineColors(t) {
   for (const m of thickMats) m.color.copy(tmpCol);
 }
 
+// ---------- Waterpas: model blijft rechtop als je de telefoon kantelt ----------
+// Uit de kanteling van de telefoon berekenen we hoeveel het scherm gedraaid is t.o.v. de zwaartekracht,
+// en draaien de camera precies andersom (alleen om de kijkrichting).
+let levelOn = false, levelRoll = 0, levelTarget = 0, levelHas = false;
+const levelBtn = document.getElementById('levelBtn');
+function onTilt(e) {
+  if (e.beta == null || e.gamma == null) return;
+  const b = THREE.MathUtils.degToRad(e.beta), g = THREE.MathUtils.degToRad(e.gamma);
+  const dx = Math.sin(g) * Math.cos(b), dy = -Math.sin(b);          // zwaartekracht in het schermvlak
+  if (Math.hypot(dx, dy) < 0.25) return;                             // telefoon (bijna) plat: laatste stand houden
+  let a = Math.atan2(dx, -dy);
+  const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  a -= THREE.MathUtils.degToRad(so);                                 // liggend scherm meerekenen
+  levelTarget = a; levelHas = true;
+}
+async function setLevel(on) {
+  if (on && typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    try { if (await DeviceOrientationEvent.requestPermission() !== 'granted') return fail('Geen toestemming voor de bewegingssensor. Sluit de pagina en tik opnieuw op Waterpas, en kies dan Sta toe.'); }
+    catch (e) { return fail('De bewegingssensor kon niet worden aangezet: ' + (e.message || e)); }
+  }
+  levelOn = on;
+  levelBtn.classList.toggle('on', on);
+  if (on) { addEventListener('deviceorientation', onTilt); levelHas = false; }
+  else { removeEventListener('deviceorientation', onTilt); levelRoll = 0; levelTarget = 0; }
+  if (on) setTimeout(() => { if (levelOn && !levelHas) fail('Er komt geen informatie van de bewegingssensor. Op een computer werkt Waterpas niet; op de telefoon moet bewegings-toegang aan staan.'); }, 2500);
+}
+levelBtn.onclick = () => setLevel(!levelOn);
+function applyLevel() {
+  if (!levelOn || !levelHas) return;
+  // vloeiend volgen, de kortste kant op
+  let d = levelTarget - levelRoll;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  levelRoll += d * 0.25;
+  camera.rotateZ(-levelRoll);
+}
+
 renderer.setAnimationLoop((t) => {
   try {
     controls.update();
+    applyLevel();
     syncLineColors(t || performance.now());
     syncHulls();
     renderer.render(scene, camera);

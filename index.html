@@ -119,7 +119,7 @@
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 042 · 29 nov</div></div>
+<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 043 · 6 dec</div></div>
 <div id="top">
   <div id="info">Geen bestand geladen</div>
   <button id="infoBtn">ℹ Info</button>
@@ -130,7 +130,7 @@
   <button id="driveBtn">🔗 Drive</button>
   <label class="btn">📂 Openen<input id="file" type="file" multiple hidden></label>
 </div>
-<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 042 · 29 nov</small></div>
+<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 043 · 6 dec</small></div>
 <div id="arPanel">
   <div class="phead"><strong>AR</strong><button id="arClose">Sluiten</button></div>
   <a id="arLink" rel="ar" href="#" class="wait"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">Even geduld…</a>
@@ -3054,7 +3054,7 @@ let camStream = null;
 // ---------- Foto: wat je nu ziet (model + camerabeeld als die aan staat), zonder knoppen ----------
 function takePhoto() {
   try {
-    renderer.render(scene, camera);                       // vers beeld, zodat het niet leeg is
+    applyLevel(); renderer.render(scene, camera); restoreLevel();   // vers beeld (met waterpas), zodat het niet leeg is
     const src = renderer.domElement, W = src.width, H = src.height;
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const x = cv.getContext('2d');
@@ -3225,12 +3225,17 @@ function syncLineColors(t) {
 // Uit de kanteling van de telefoon berekenen we hoeveel het scherm gedraaid is t.o.v. de zwaartekracht,
 // en draaien de camera precies andersom (alleen om de kijkrichting).
 let levelOn = false, levelRoll = 0, levelTarget = 0, levelHas = false;
+let levelPitch = 0, levelPitchTarget = 0, levelPitch0 = null;   // voor/achter kantelen, t.o.v. de stand bij aanzetten
 const levelBtn = document.getElementById('levelBtn');
 function onTilt(e) {
   if (e.beta == null || e.gamma == null) return;
   const b = THREE.MathUtils.degToRad(e.beta), g = THREE.MathUtils.degToRad(e.gamma);
   const dx = Math.sin(g) * Math.cos(b), dy = -Math.sin(b);          // zwaartekracht in het schermvlak
-  if (Math.hypot(dx, dy) < 0.25) return;                             // telefoon (bijna) plat: laatste stand houden
+  // voorover/achterover: hoek tussen scherm en de loodlijn (voorover = positief)
+  const pitch = Math.atan2(Math.cos(g) * Math.cos(b), Math.hypot(dx, dy));
+  if (levelPitch0 === null) levelPitch0 = pitch;
+  levelPitchTarget = THREE.MathUtils.clamp(pitch - levelPitch0, -1.2, 1.2);
+  if (Math.hypot(dx, dy) < 0.25) { levelHas = true; return; }      // telefoon (bijna) plat: draai-stand houden
   let a = Math.atan2(dx, -dy);
   const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
   a -= THREE.MathUtils.degToRad(so);                                 // liggend scherm meerekenen
@@ -3243,18 +3248,34 @@ async function setLevel(on) {
   }
   levelOn = on;
   levelBtn.classList.toggle('on', on);
-  if (on) { addEventListener('deviceorientation', onTilt); levelHas = false; }
-  else { removeEventListener('deviceorientation', onTilt); levelRoll = 0; levelTarget = 0; }
+  if (on) { addEventListener('deviceorientation', onTilt); levelHas = false; levelPitch0 = null; levelPitch = levelPitchTarget = 0; }
+  else { removeEventListener('deviceorientation', onTilt); levelRoll = 0; levelTarget = 0; levelPitch = levelPitchTarget = 0; }
   if (on) setTimeout(() => { if (levelOn && !levelHas) fail('Er komt geen informatie van de bewegingssensor. Op een computer werkt Waterpas niet; op de telefoon moet bewegings-toegang aan staan.'); }, 2500);
 }
 levelBtn.onclick = () => setLevel(!levelOn);
+const levelSave = { p: new THREE.Vector3(), q: new THREE.Quaternion(), on: false };
+const _lvAxis = new THREE.Vector3(), _lvOff = new THREE.Vector3();
 function applyLevel() {
   if (!levelOn || !levelHas) return;
   // vloeiend volgen, de kortste kant op
   let d = levelTarget - levelRoll;
   d = Math.atan2(Math.sin(d), Math.cos(d));
   levelRoll += d * 0.25;
+  levelPitch += (levelPitchTarget - levelPitch) * 0.25;
+  // alleen voor dit beeld: daarna zetten we de camera terug, zodat draaien met je vingers gewoon blijft werken
+  levelSave.p.copy(camera.position); levelSave.q.copy(camera.quaternion); levelSave.on = true;
+  // voorover kantelen → je kijkt meer van boven (het model kantelt naar achteren)
+  if (Math.abs(levelPitch) > 1e-4) {
+    _lvAxis.set(1, 0, 0).applyQuaternion(camera.quaternion);     // horizontale as van het scherm
+    _lvOff.subVectors(camera.position, controls.target).applyAxisAngle(_lvAxis, -levelPitch);
+    camera.position.copy(controls.target).add(_lvOff);
+    camera.lookAt(controls.target);
+  }
   camera.rotateZ(-levelRoll);
+}
+function restoreLevel() {
+  if (!levelSave.on) return;
+  camera.position.copy(levelSave.p); camera.quaternion.copy(levelSave.q); levelSave.on = false;
 }
 
 renderer.setAnimationLoop((t) => {
@@ -3264,7 +3285,8 @@ renderer.setAnimationLoop((t) => {
     syncLineColors(t || performance.now());
     syncHulls();
     renderer.render(scene, camera);
-  } catch (e) { reportError('tekenen', e); }
+    restoreLevel();
+  } catch (e) { restoreLevel(); reportError('tekenen', e); }
 });
 </script>
 </body>

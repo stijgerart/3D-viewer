@@ -119,7 +119,7 @@
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 044 · 6 dec</div></div>
+<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 045 · 6 dec</div></div>
 <div id="top">
   <div id="info">Geen bestand geladen</div>
   <button id="infoBtn">ℹ Info</button>
@@ -130,7 +130,7 @@
   <button id="driveBtn">🔗 Drive</button>
   <label class="btn">📂 Openen<input id="file" type="file" multiple hidden></label>
 </div>
-<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 044 · 6 dec</small></div>
+<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 045 · 6 dec</small></div>
 <div id="arPanel">
   <div class="phead"><strong>AR</strong><button id="arClose">Sluiten</button></div>
   <a id="arLink" rel="ar" href="#" class="wait"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">Even geduld…</a>
@@ -3279,9 +3279,9 @@ function applyLevel() {
   levelYaw += dy * 0.25;
   // alleen voor dit beeld: daarna zetten we de camera terug, zodat draaien met je vingers gewoon blijft werken
   levelSave.p.copy(camera.position); levelSave.q.copy(camera.quaternion); levelSave.on = true;
-  // telefoon naar rechts draaien → je loopt als het ware rechts om het model heen
+  // telefoon naar rechts draaien → het model draait mee (als op een draaischijf)
   if (Math.abs(levelYaw) > 1e-4) {
-    _lvOff.subVectors(camera.position, controls.target).applyAxisAngle(_lvUp, -levelYaw);
+    _lvOff.subVectors(camera.position, controls.target).applyAxisAngle(_lvUp, levelYaw);
     camera.position.copy(controls.target).add(_lvOff);
     camera.lookAt(controls.target);
   }

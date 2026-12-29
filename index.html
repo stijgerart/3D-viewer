@@ -122,7 +122,7 @@
 </style>
 </head>
 <body>
-<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 046 · 29 dec</div></div>
+<div id="splash"><div class="sp-logo">◆</div><div class="sp-title">3D Viewer</div><div class="sp-ver">V 047 · 29 dec</div></div>
 <div id="top">
   <div id="info">Geen bestand geladen</div>
   <button id="infoBtn">ℹ Info</button>
@@ -133,7 +133,7 @@
   <button id="driveBtn">🔗 Drive</button>
   <label class="btn">📂 Openen<input id="file" type="file" multiple hidden></label>
 </div>
-<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 046 · 29 dec</small></div>
+<div id="empty">Tik op “Openen” om een OBJ, STL, GLB, FBX, 3DM, 3MF, DXF, ZIP bestand of een afbeelding te laden, of op “Drive” om een Google Drive-link te plakken.<br><br>1 vinger: draaien · 2 vingers: zoomen, verschuiven en kantelen<br><br><small>V 047 · 29 dec</small></div>
 <div id="arPanel">
   <div class="phead"><strong>AR</strong><button id="arClose">Sluiten</button></div>
   <a id="arLink" rel="ar" href="#" class="wait"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">Even geduld…</a>
@@ -273,6 +273,7 @@ import { unzipSync, zipSync, inflateSync, strFromU8, strToU8 } from 'three/addon
 import { USDZExporter } from 'three/addons/exporters/USDZExporter.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -2073,6 +2074,7 @@ document.getElementById('saveBtn').onclick = () => {
   document.getElementById('saveNameRow').style.display = 'flex';
   const ob = document.getElementById('origBtn');
   ob.style.display = lastFile ? 'block' : 'none';
+  ob.textContent = isTurned() ? '📄 Origineel + draaiing — nieuwe naam' : '📄 Origineel — alleen nieuwe naam';
   if (lastFile) document.getElementById('saveExt').textContent = '';
   savePanel.style.display = 'flex';
 };
@@ -2091,13 +2093,87 @@ function renameModel(v) {
   sn.onchange = () => { if (!renameModel(sn.value)) sn.value = (currentName || 'model').replace(/\.[^.]+$/, ''); };
   sn.onkeydown = e => { if (e.key === 'Enter') { sn.blur(); } };
 }
-// Het oorspronkelijke bestand onveranderd bewaren, alleen met de nieuwe naam
-document.getElementById('origBtn').onclick = () => {
+// Is het model gedraaid of gespiegeld in de viewer?
+function isTurned() {
+  const q = orient.quaternion;
+  return Math.abs(Math.abs(q.w) - 1) > 1e-6 || mirrorGroup.scale.x < 0;
+}
+// Het oorspronkelijke bestand bewaren met de nieuwe naam. Is het gedraaid/gespiegeld, dan wordt het origineel
+// (in volle detail, niet de verkleinde versie uit de viewer) opnieuw ingelezen, gedraaid en in hetzelfde formaat opgeslagen.
+document.getElementById('origBtn').onclick = async () => {
   if (!lastFile) return;
   const sn = document.getElementById('saveName');
   renameModel(sn.value);
-  const ext = (/\.[^.]+$/.exec(lastFile.name) || [''])[0];
-  offerFile(lastFile, (sn.value.replace(/[\\/:*?"<>|]/g, '').trim() || 'model') + ext);
+  const base = sn.value.replace(/[\\/:*?"<>|]/g, '').trim() || 'model';
+  const ext = (/\.[^.]+$/.exec(lastFile.name) || [''])[0].toLowerCase();
+  if (!isTurned()) return offerFile(lastFile, base + ext);
+  busy.style.display = 'flex'; busy.textContent = 'Draaiing toepassen…';
+  try {
+    orient.updateMatrix(); mirrorGroup.updateMatrix();
+    const M = mirrorGroup.matrix.clone().multiply(orient.matrix);   // alleen draaiing en spiegeling, geen schermschaal
+    const buf = await lastFile.arrayBuffer();
+    let raw = null, outExt = ext;
+    if (ext === '.glb' || ext === '.gltf') {
+      raw = (await makeGLTFLoader().parseAsync(ext === '.glb' ? buf : new TextDecoder().decode(buf), '')).scene;
+    } else if (ext === '.obj') {
+      const u8 = new Uint8Array(buf);
+      raw = parseOBJFast(u8, null, matDefault) || new OBJLoader().parse(new TextDecoder().decode(u8));
+    } else if (ext === '.stl') {
+      const g = new STLLoader().parse(buf); g.computeVertexNormals();
+      raw = new THREE.Mesh(g, matDefault.clone());
+    } else {
+      // andere formaten (ZIP, 3MF, FBX, 3DM, DXF): het model zoals in de viewer, als GLB
+      raw = null; outExt = '.glb';
+    }
+    let blob;
+    if (raw) {
+      const root = new THREE.Group(); root.add(raw);
+      root.updateMatrixWorld(true);
+      if (outExt === '.obj' || outExt === '.stl') {
+        // draaiing in de punten zelf zetten (bij spiegelen ook de driehoeken omdraaien)
+        const flip = M.determinant() < 0;
+        root.traverse(c => {
+          if (!c.isMesh) return;
+          const W = M.clone().multiply(c.matrixWorld);
+          c.geometry = c.geometry.clone().applyMatrix4(W);
+          if (flip) {
+            if (c.geometry.index) { const a = c.geometry.index.array; for (let i = 0; i + 2 < a.length; i += 3) { const t = a[i + 1]; a[i + 1] = a[i + 2]; a[i + 2] = t; } }
+            else for (const at of Object.values(c.geometry.attributes)) {   // losse driehoeken: punt 2 en 3 wisselen
+              const n = at.itemSize, arr = at.array;
+              for (let i = 0; i + 2 < at.count; i += 3) for (let k = 0; k < n; k++) { const x = arr[(i + 1) * n + k]; arr[(i + 1) * n + k] = arr[(i + 2) * n + k]; arr[(i + 2) * n + k] = x; }
+            }
+          }
+          c.position.set(0, 0, 0); c.quaternion.identity(); c.scale.set(1, 1, 1); c.updateMatrix();
+        });
+        root.traverse(c => { if (!c.isMesh && c !== root) { c.position.set(0, 0, 0); c.quaternion.identity(); c.scale.set(1, 1, 1); } });
+        root.updateMatrixWorld(true);
+        blob = outExt === '.obj'
+          ? new Blob([new OBJExporter().parse(root)], { type: 'text/plain' })
+          : new Blob([new STLExporter().parse(root, { binary: true })], { type: 'model/stl' });
+      } else {
+        root.applyMatrix4(M);
+        root.updateMatrixWorld(true);
+        const glb = await new GLTFExporter().parseAsync(root, { binary: true });
+        blob = new Blob([glb], { type: 'model/gltf-binary' });
+        outExt = '.glb';
+      }
+    } else {
+      const saved = new Map(); model.traverse(c => { saved.set(c, c.userData); c.userData = {}; });
+      const holder = new THREE.Group(), par = model.parent, sc = model.scale.clone(), pos = model.position.clone();
+      model.scale.set(1, 1, 1); model.position.set(0, 0, 0);
+      holder.applyMatrix4(M); holder.add(model);
+      try { blob = new Blob([await new GLTFExporter().parseAsync(holder, { binary: true })], { type: 'model/gltf-binary' }); }
+      finally { par.add(model); model.scale.copy(sc); model.position.copy(pos); for (const [c, u] of saved) c.userData = u; }
+    }
+    busy.style.display = 'none'; busy.textContent = 'Laden…';
+    showReady(blob, base + outExt);
+    document.getElementById('saveInfo').textContent = outExt === ext
+      ? 'Origineel in volle detail, met de draaiing erin. Kies daarna waar het bestand komt.'
+      : 'Dit formaat kan ik niet zelf terugschrijven; het wordt een GLB met de draaiing erin.';
+  } catch (e) {
+    busy.style.display = 'none'; busy.textContent = 'Laden…';
+    fail('Opslaan mislukt: ' + (e.message || e));
+  }
 };
 // ---------- Klaar voor SculptAid: op de vloer, nulpunt in het midden, ware maat (mm), opgeruimd, verkleind ----------
 const prepPanel = document.getElementById('prepPanel'), prepHeight = document.getElementById('prepHeight'), prepInfo = document.getElementById('prepInfo');
